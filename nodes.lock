@@ -1,0 +1,10 @@
+# name repository commit; ComfyUI is installed at /ComfyUI
+ComfyUI https://github.com/comfyanonymous/ComfyUI.git 1332fabfcc507aa7c548cd5152071ed494c207e8
+ComfyUI-GGUF https://github.com/city96/ComfyUI-GGUF.git 6ea2651e7df66d7585f6ffee804b20e92fb38b8a
+ComfyUI-KJNodes https://github.com/kijai/ComfyUI-KJNodes.git ab72eda7ffad6280422d71ab7d54d3fb87c0ba18
+ComfyUI-Impact-Pack https://github.com/ltdrdata/ComfyUI-Impact-Pack.git eace4a9059908330936c6514f35f5e0c84935394
+ComfyUI-Impact-Subpack https://github.com/ltdrdata/ComfyUI-Impact-Subpack.git 50c7b71a6a224734cc9b21963c6d1926816a97f1
+comfyui_segment_anything https://github.com/storyicon/comfyui_segment_anything.git ab6395596399d5048639cdab7e44ec9fae857a93
+ComfyUI_essentials https://github.com/cubiq/ComfyUI_essentials.git 9d9f4bedfc9f0321c19faf71855e228c93bd0dc9
+ComfyUI_smZNodes https://github.com/shiimizu/ComfyUI_smZNodes.git fa16c4dca9068706966728376e5d3ecad92f7a91
+comfyui_controlnet_aux https://github.com/Fannovel16/comfyui_controlnet_aux.git a587a4c1594524c1d2de5cd1a86cd868ff448e1c

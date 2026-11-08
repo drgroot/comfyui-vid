@@ -1,0 +1,14 @@
+# Shared image-generation dependencies; package-specific requirements are also
+# collected from every repository in nodes.lock and resolved in one pip call.
+accelerate
+# smZNodes otherwise installs this at container startup.
+compel
+diffusers
+ftfy
+gguf>=0.17.1
+lark>=1.1.9
+peft>=0.17.0
+protobuf
+# install_nodes.py uses packaging.utils to read wheel filenames.
+packaging
+websocket-client
