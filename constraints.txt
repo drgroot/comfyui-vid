@@ -1,0 +1,5 @@
+# Prevent node requirements from replacing CUDA/PyTorch in later layers.
+torch==2.8.0
+torchvision==0.23.0
+# GroundingDINO in comfyui_segment_anything uses the Transformers 4.x API.
+transformers==4.57.6

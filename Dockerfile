@@ -1,106 +1,63 @@
-FROM nvidia/cuda:12.8.1-cudnn-runtime-ubuntu24.04
+# syntax=docker/dockerfile:1
+# PyTorch wheels provide CUDA/cuDNN. Avoid a second copy in the OS image.
+FROM ubuntu:24.04 AS runtime-base
 
-ENV DEBIAN_FRONTEND=noninteractive
-ENV COMFYUI_DIR=/ComfyUI
-ENV PIP_NO_CACHE_DIR=1
-ENV PIP_DISABLE_PIP_VERSION_CHECK=1
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
-ENV GIT_CLONE_FLAGS="--depth 1"
-ENV VIRTUAL_ENV=/opt/venv
-ENV PATH="/opt/venv/bin:${PATH}"
+ENV DEBIAN_FRONTEND=noninteractive \
+    COMFYUI_DIR=/ComfyUI \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    VIRTUAL_ENV=/opt/venv \
+    PATH="/opt/venv/bin:${PATH}" \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
-WORKDIR /
-
-RUN if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
-        sed -i 's/^Components: main$/Components: main universe/' /etc/apt/sources.list.d/ubuntu.sources; \
-    fi && \
-    apt-get update && \
+RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        build-essential \
-        ca-certificates \
-        curl \
-        ffmpeg \
-        git \
-        tmux \
-        libgl1 \
-        libglib2.0-0 \
-        python3 \
-        python3-dev \
-        python3-venv \
-        pkg-config \
-        unzip \
-        wget && \
-    curl -fsSL https://rclone.org/install.sh | bash && \
-    /usr/bin/python3 -m venv "$VIRTUAL_ENV" && \
-    "$VIRTUAL_ENV/bin/pip" install --upgrade --no-cache-dir pip setuptools wheel
+        ca-certificates curl ffmpeg git tmux libgl1 libglib2.0-0 \
+        libgomp1 python3 python3-venv && \
+    rm -rf /var/lib/apt/lists/*
 
-RUN python3 -m pip install --no-cache-dir \
-        --extra-index-url https://download.pytorch.org/whl/cu128 \
-        torch==2.8.0 \
-        torchvision==0.23.0 \
-        torchaudio==2.8.0
+# Install only prebuilt CUDA wheels here, with no compiler toolchain.
+FROM runtime-base AS torch-runtime
+COPY constraints.txt /build/constraints.txt
+ENV PIP_CONSTRAINT=/build/constraints.txt
+RUN python3 -m venv "$VIRTUAL_ENV" && \
+    python3 -m pip install --upgrade pip setuptools wheel && \
+    python3 -m pip install --index-url https://download.pytorch.org/whl/cu128 \
+        torch==2.8.0 torchvision==0.23.0
 
-RUN python3 -m pip install --no-cache-dir \
-        "huggingface_hub[hf_transfer]" \
-        accelerate \
-        color-matcher \
-        compel \
-        diffusers \
-        dill \
-        einops \
-        ftfy \
-        "gguf>=0.17.1" \
-        imageio-ffmpeg \
-        kornia \
-        matplotlib \
-        mss \
-        opencv-python-headless \
-        "peft>=0.17.0" \
-        "pillow>=10.3.0" \
-        "lark>=1.1.9" \
-        piexif \
-        protobuf \
-        pyloudnorm \
-        pyyaml \
-        scipy \
-        scikit-image \
-        sentencepiece \
-        "segment_anything" \
-        "git+https://github.com/facebookresearch/sam2" \
-        timm \
-        transformers==4.57.6 \
-        "ultralytics>=8.3.162" \
-        websocket-client
+FROM torch-runtime AS builder
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends build-essential python3-dev pkg-config unzip && \
+    rm -rf /var/lib/apt/lists/* && \
+    curl -fsSL https://rclone.org/install.sh | bash
 
-RUN git clone $GIT_CLONE_FLAGS https://github.com/comfyanonymous/ComfyUI.git "$COMFYUI_DIR" && \
-    python3 -m pip install --no-cache-dir -r "$COMFYUI_DIR/requirements.txt"
+COPY nodes.lock install_nodes.py requirements-image.txt /build/
+# Build wheels (including SAM2) off the runtime filesystem. Disable its optional
+# CUDA extension: this image has no CUDA compiler; PyTorch operations still use GPU.
+ENV SAM2_BUILD_CUDA=0
+RUN python3 /build/install_nodes.py && \
+    python3 -m pip wheel --no-build-isolation --extra-index-url https://download.pytorch.org/whl/cu128 --wheel-dir /wheels -r /build/requirements-all.txt && \
+    python3 /build/install_nodes.py --wheel-requirements && \
+    find /ComfyUI -type d -name .git -prune -exec rm -rf {} +
 
-RUN mkdir -p "$COMFYUI_DIR/custom_nodes" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/city96/ComfyUI-GGUF "$COMFYUI_DIR/custom_nodes/ComfyUI-GGUF" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/kijai/ComfyUI-KJNodes "$COMFYUI_DIR/custom_nodes/ComfyUI-KJNodes" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite "$COMFYUI_DIR/custom_nodes/ComfyUI-VideoHelperSuite" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/ltdrdata/ComfyUI-Impact-Pack "$COMFYUI_DIR/custom_nodes/ComfyUI-Impact-Pack" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/ltdrdata/ComfyUI-Impact-Subpack "$COMFYUI_DIR/custom_nodes/ComfyUI-Impact-Subpack" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/storyicon/comfyui_segment_anything "$COMFYUI_DIR/custom_nodes/comfyui_segment_anything" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/cubiq/ComfyUI_essentials "$COMFYUI_DIR/custom_nodes/ComfyUI_essentials" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/kijai/ComfyUI-WanVideoWrapper "$COMFYUI_DIR/custom_nodes/ComfyUI-WanVideoWrapper" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/Well-Made/ComfyUI-Wan-SVI2Pro-FLF "$COMFYUI_DIR/custom_nodes/ComfyUI-Wan-SVI2Pro-FLF" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/Lightricks/ComfyUI-LTXVideo "$COMFYUI_DIR/custom_nodes/ComfyUI-LTXVideo" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/shiimizu/ComfyUI_smZNodes "$COMFYUI_DIR/custom_nodes/ComfyUI_smZNodes" && \
-    git clone $GIT_CLONE_FLAGS https://github.com/Fannovel16/comfyui_controlnet_aux "$COMFYUI_DIR/custom_nodes/comfyui_controlnet_aux" && \
-    python3 -m pip install --no-cache-dir -r "$COMFYUI_DIR/custom_nodes/ComfyUI-LTXVideo/requirements.txt" && \
-    python3 -m pip install --no-cache-dir -r "$COMFYUI_DIR/custom_nodes/comfyui_controlnet_aux/requirements.txt" && \
-    # GroundingDINO in comfyui_segment_anything still uses the Transformers 4.x API.
-    python3 -m pip install --no-cache-dir "transformers==4.57.6" && \
-    python3 -m pip install --no-cache-dir \
-        addict \
-        yapf && \
-    apt-get purge -y --auto-remove build-essential pkg-config python3-dev python3-venv && \
-    rm -rf /root/.cache /var/lib/apt/lists/*
+FROM torch-runtime AS runtime
+WORKDIR /
+COPY --from=builder /usr/bin/rclone /usr/bin/rclone
+COPY --from=builder /ComfyUI /ComfyUI
+# Bind wheels only during installation: neither build tools nor wheel archives
+# become downloadable runtime layers. Keep PyTorch's large layer independent.
+RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
+    python3 -m pip install --no-index --find-links=/wheels -r /wheels/requirements.txt && \
+    python3 -m pip check
 
-COPY . .
-COPY extra_model_paths.yaml ${COMFYUI_DIR}/extra_model_paths.yaml
+# Explicit copies prevent workflows, test fixtures and local assets bloating pulls.
+COPY entrypoint.sh workspace_sync_server.py /
+# Keep all repository Python utilities available with their local imports.
+COPY *.py nodes.lock requirements-image.txt constraints.txt /opt/comfyui-tools/
+COPY extra_model_paths.yaml /ComfyUI/extra_model_paths.yaml
 RUN chmod +x /entrypoint.sh
 
 CMD ["/entrypoint.sh"]
