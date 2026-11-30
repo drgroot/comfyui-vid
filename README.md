@@ -9,6 +9,8 @@ The directory and Docker Hub tag remain `comfyui-vid` for existing deployments.
 
 - Current ComfyUI core: native FLUX.2, Krea 2, MOSS-Image and SDXL loaders,
   LoRAs, VAE encoding, sampling, ControlNet application, and reference latents.
+- `ComfyUI-Krea2-Regional` for regional prompts and per-region LoRAs, including
+  the Ideogram JSON and Apply Regional nodes used by `promptbox` workflows.
 - `ComfyUI-GGUF` for quantized diffusion models and encoders.
 - `comfyui_controlnet_aux` for OpenPose, DWPose, depth, canny and other preprocessors.
 - `ComfyUI-KJNodes` and `ComfyUI_essentials` for image utilities.

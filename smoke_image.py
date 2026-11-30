@@ -1,4 +1,4 @@
-"""Start the built container on CPU and verify the advertised image and MiniMax H3 nodes load.
+"""Start the built container on CPU and verify the advertised image, Krea 2 and MiniMax H3 nodes load.
 
 Run inside the image: docker run --rm -i --entrypoint python3 IMAGE - < smoke_image.py
 No weights or GPU are required; generation still needs model files and a GPU.
@@ -46,6 +46,7 @@ required = {
     'VAEEncode', 'VAEDecode', 'KSampler', 'LoraLoader',
     'EmptyFlux2LatentImage', 'ReferenceLatent', 'ReferenceMultiLatent',
     'FluxKontextMultiReferenceLatentMethod', 'MOSSImageLayoutPrompt',
+    'Krea2RegionsFromIdeogram', 'Krea2ApplyRegional',
     'ControlNetLoader', 'ControlNetApplyAdvanced', 'OpenposePreprocessor',
     'DWPreprocessor', 'UnetLoaderGGUF', 'FaceDetailer', 'SAMLoader',
     'UltralyticsDetectorProvider', 'GroundingDinoModelLoader (segment anything)',
