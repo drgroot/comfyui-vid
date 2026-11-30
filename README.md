@@ -58,13 +58,21 @@ for model variants and sampling settings. No workflow files are added here.
 
 ## Runtime tools and Python scripts
 
-FFmpeg is installed in the runtime. CI executes it, checks imports for the bundled
-Python scripts, and validates the MiniMax first/last-frame inputs and image nodes.
+Rclone is installed in the builder and its executable is copied to `/usr/bin/rclone`
+in the final image. FFmpeg is installed in the runtime too. CI executes both
+binaries, checks imports for every bundled Python script, and validates the
+MiniMax first/last-frame inputs along with the image nodes.
 
-The Python scripts, node lock and dependency files are available under
-`/opt/comfyui-tools`. The model availability server uses the Python standard
-library. The build helper `install_nodes.py` resolves its configuration relative
-to its own location and needs `packaging`.
+Every top-level Python script in this directory, plus the node lock and dependency
+files, is available under `/opt/comfyui-tools`. The sync server and tests use the
+Python standard library; `smoke_image.py` also needs PyTorch, and the build helper
+`install_nodes.py` needs `packaging`. Both are installed. The build helper resolves
+its configuration relative to its own location; it is for rebuilding node sources,
+not a step needed to start ComfyUI. For example, run the sync-server tests with:
+
+```bash
+python3 -m unittest discover -s /opt/comfyui-tools -p 'test_*.py'
+```
 
 ## Smaller pulls
 
@@ -90,11 +98,13 @@ The pinned ComfyUI version disables its optimized comfy-kitchen CUDA backend on
 CUDA versions below 13 and uses available fallback implementations. GPU generation
 and quantized-model performance still need validation on the target RunPod GPU.
 
-## Image behavior
+## Image Behavior
 
-- ComfyUI listens on port 8188 and writes outputs to `/ComfyUI/output`.
-- The entrypoint links files from the mounted model volume into `/ComfyUI/models`.
-- The model availability server listens on port 8189 by default.
+- The default command launches ComfyUI on `0.0.0.0:8188`
+- A sidecar sync server listens on `0.0.0.0:8189` by default
+- Models live under `/ComfyUI/models`
+- Outputs are written under `/ComfyUI/output`
+- `entrypoint.sh` starts the sync server in the background and then `exec`s ComfyUI
 
 ## Build
 
@@ -104,33 +114,77 @@ docker buildx build --platform linux/amd64 -t comfyui-vid:test .
 
 ## Run
 
-Attach a Runpod Network Volume to the pod at `/workspace`. Put your weights in
-`/workspace/models`, with model categories such as `diffusion_models`,
-`text_encoders`, `vae`, and `loras` immediately below it. If the volume uses a
-different layout, set `WORKSPACE_S3_DIR` to the directory containing those categories.
-
 ```bash
 docker run --rm \
   --gpus all \
   -p 8188:8188 \
   -p 8189:8189 \
-  -v /path/to/workspace:/workspace:ro \
+  -v /path/to/workspace:/workspace \
   comfyui-vid:test
 ```
 
-Open ComfyUI at `http://localhost:8188`. The model availability server checks and
-links files already on the volume, including files added after startup:
+Then open `http://localhost:8188`.
+
+To fetch files from the `b2` rclone remote into ComfyUI's model directory, call:
 
 ```bash
 curl -G 'http://localhost:8189/' \
-  --data-urlencode 'files=diffusion_models/model.safetensors' \
-  --data-urlencode 'files=vae/model-vae.safetensors'
+  --data-urlencode 'files=checkpoints/foo.safetensors' \
+  --data-urlencode 'files=vae/bar.safetensors'
 ```
 
-The response reports each requested file as linked, already available
-(`skipped`), or missing (`error`). `GET /status` reports whether the configured
-volume directory exists. Set `COMFYUI_SYNC_SERVER_ENABLED=0` to disable the
-availability server. Models on the mounted volume are still linked at startup.
+The sync server:
+
+- Copies from `b2:<path>` into `/ComfyUI/models/<path>`
+- Skips files that already exist locally
+- Runs up to 2 copies in parallel by default, with 8 ranged download streams per copy
+- Accepts repeated `files` query parameters, form payloads, or JSON with `{"files": ["..."]}`
+
+### Download status (no SSH required)
+
+Open `http://<server>:8189/status` in a browser, or run `curl http://localhost:8189/status`.
+This unauthenticated, read-only endpoint returns formatted JSON listing rclone PIDs,
+the currently open model files (including temporary `.partial` files), their logical
+size (`size`, `size_bytes`), and allocated disk space (`allocated`, `allocated_bytes`).
+Sizes use human-readable units such as `1.5 GiB`. `requested_file` identifies the
+target of copies launched by this image when it can be inferred, including before
+the output file is opened. An empty `processes` list means no visible rclone processes.
+
+Inspection uses Python's standard library and Linux `/proc`; no SSH, `ps`, `lsof`,
+extra Python packages, or rclone remote-control server is required. It includes both
+startup downloads and copies requested through the sync server in the same PID
+namespace. Only writable files under the models directory are listed; command lines
+and credentials are not returned. Inaccessible processes/files are reported where
+detectable, and a missing `/proc` returns HTTP 503.
+
+These are disk-size snapshots, not completion percentages: rclone may preallocate
+files. Refresh to take another snapshot. The sync server starts before the startup
+download queue so `/status` remains available while models are downloading.
+
+Useful environment variables:
+
+- `COMFYUI_SYNC_SERVER_ENABLED=0` disables the sidecar server
+- `COMFYUI_SYNC_SERVER_HOST` and `COMFYUI_SYNC_SERVER_PORT` change the bind address
+- `COMFYUI_SYNC_MAX_JOBS` changes the parallel copy limit (default: 2)
+- `COMFYUI_SYNC_RCLONE_REMOTE` changes the rclone remote name from the default `b2`
+
+### Startup model downloads
+
+Set `SECRET_RCLONE_CONFIG` to the contents of an rclone configuration and set `DOWNLOAD_MODELS` to a comma- or newline-separated list of model paths relative to `/ComfyUI/models`. `COMFYUI_SYNC_RCLONE_REMOTE` selects the rclone remote and defaults to `b2`.
+
+For example:
+
+```bash
+docker run --rm --gpus all \
+  -e SECRET_RCLONE_CONFIG="$(<rclone.conf)" \
+  -e COMFYUI_SYNC_RCLONE_REMOTE=b2 \
+  -e DOWNLOAD_MODELS=$'checkpoints/model.safetensors\nvae/model-vae.safetensors\nloras/style.safetensors' \
+  comfyui-vid:test
+```
+
+At startup, each entry is copied from `${COMFYUI_SYNC_RCLONE_REMOTE:-b2}:<path>` to `/ComfyUI/models/<path>`—`b2:<path>` when the default remote is used. Downloads begin in the background, so ComfyUI starts immediately; wait for a model's transfer to finish before running a workflow that needs it.
+
+`COMFYUI_MODEL_DOWNLOAD_JOBS` limits simultaneous startup downloads (default: 2). Each large file uses 8 ranged download streams after 64 MiB, which is a good starting point for model checkpoints without starting every listed model at once. Increase either setting only after measuring the available bandwidth and object-store rate limits.
 
 ## Validation
 
