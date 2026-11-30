@@ -22,7 +22,6 @@ if torch.version.cuda != "12.8":
 
 # Check the actual runtime binaries and imports used by every bundled Python
 # script without executing build helpers or starting a second sync server.
-subprocess.run(['rclone', 'version'], check=True)
 subprocess.run(['ffmpeg', '-version'], check=True, stdout=subprocess.DEVNULL)
 utilities = Path('/opt/comfyui-tools')
 sys.path.insert(0, str(utilities))
@@ -57,7 +56,7 @@ required = {
 process = subprocess.Popen(
     ['/entrypoint.sh'],
     env={**os.environ, 'COMFYUI_FORCE_CPU': '1', 'COMFYUI_SYNC_SERVER_ENABLED': '0',
-         'COMFYUI_USE_SAGE_ATTENTION': '0', 'DOWNLOAD_MODELS': '', 'SECRET_RCLONE_CONFIG': ''},
+         'COMFYUI_USE_SAGE_ATTENTION': '0'},
 )
 try:
     deadline = time.monotonic() + 240
@@ -89,7 +88,7 @@ try:
     if excluded & custom_nodes:
         raise RuntimeError(f'Unexpected video packages: {excluded & custom_nodes}')
     print(f'Smoke check passed: {len(required)} nodes, five encoder families, '
-          f'{len(scripts)} Python scripts, rclone and FFmpeg.', flush=True)
+          f'{len(scripts)} Python scripts and FFmpeg.', flush=True)
 finally:
     process.terminate()
     try:

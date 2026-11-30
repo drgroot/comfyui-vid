@@ -30,9 +30,8 @@ RUN python3 -m venv "$VIRTUAL_ENV" && \
 
 FROM torch-runtime AS builder
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends build-essential python3-dev pkg-config unzip && \
-    rm -rf /var/lib/apt/lists/* && \
-    curl -fsSL https://rclone.org/install.sh | bash
+    apt-get install -y --no-install-recommends build-essential python3-dev pkg-config && \
+    rm -rf /var/lib/apt/lists/*
 
 COPY nodes.lock install_nodes.py requirements-image.txt /build/
 # Build wheels (including SAM2) off the runtime filesystem. Disable its optional
@@ -45,7 +44,6 @@ RUN python3 /build/install_nodes.py && \
 
 FROM torch-runtime AS runtime
 WORKDIR /
-COPY --from=builder /usr/bin/rclone /usr/bin/rclone
 COPY --from=builder /ComfyUI /ComfyUI
 # Bind wheels only during installation: neither build tools nor wheel archives
 # become downloadable runtime layers. Keep PyTorch's large layer independent.
