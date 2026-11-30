@@ -1,5 +1,6 @@
 # name repository commit; ComfyUI is installed at /ComfyUI
 ComfyUI https://github.com/comfyanonymous/ComfyUI.git 1332fabfcc507aa7c548cd5152071ed494c207e8
+ComfyUI-Krea2-Regional https://github.com/januspluto/ComfyUI-Krea2-Regional.git e88207aea47ccefc47605def2dc4f727e3e5f6c6
 ComfyUI-GGUF https://github.com/city96/ComfyUI-GGUF.git 6ea2651e7df66d7585f6ffee804b20e92fb38b8a
 ComfyUI-KJNodes https://github.com/kijai/ComfyUI-KJNodes.git ab72eda7ffad6280422d71ab7d54d3fb87c0ba18
 ComfyUI-Impact-Pack https://github.com/ltdrdata/ComfyUI-Impact-Pack.git eace4a9059908330936c6514f35f5e0c84935394
