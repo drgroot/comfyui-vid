@@ -11,6 +11,59 @@ from urllib.request import urlopen
 import workspace_sync_server as sync
 
 
+class ModelSyncTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.models = self.root / "models"
+        self.volume = self.root / "workspace-s3"
+        for directory in (self.models, self.volume):
+            (directory / "loras").mkdir(parents=True)
+        models_patch = patch.object(sync, "MODELS_DIR", self.models)
+        volume_patch = patch.object(sync, "WORKSPACE_S3_DIR", self.volume)
+        for patcher in (models_patch, volume_patch):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_existing_mounted_model_is_skipped(self):
+        name = "loras/model.safetensors"
+        (self.volume / name).touch()
+        (self.models / name).symlink_to(self.volume / name)
+
+        with patch.object(sync.subprocess, "run") as copy:
+            self.assertEqual(sync._copy_one(name)["status"], "skipped")
+        copy.assert_not_called()
+
+    def test_other_external_and_dangling_links_are_rejected(self):
+        other_file = self.root / "outside.safetensors"
+        other_file.touch()
+        mounted_file = self.volume / "loras/other.safetensors"
+        mounted_file.touch()
+        name = "loras/model.safetensors"
+        destination = self.models / name
+
+        with patch.object(sync.subprocess, "run") as copy:
+            for target in (other_file, mounted_file, self.volume / name):
+                with self.subTest(target=target):
+                    destination.symlink_to(target)
+                    self.assertEqual(sync._copy_one(name)["status"], "invalid")
+                    destination.unlink()
+        copy.assert_not_called()
+
+    def test_missing_model_downloads_inside_models_directory(self):
+        name = "loras/model.safetensors"
+        destination = self.models / name
+
+        def copy_model(command, **kwargs):
+            self.assertEqual(command[-2:], [f"{sync.RCLONE_REMOTE}:{name}", str(destination)])
+            destination.touch()
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(sync.subprocess, "run", side_effect=copy_model):
+            self.assertEqual(sync._copy_one(name)["status"], "copied")
+
+
 class StatusTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
