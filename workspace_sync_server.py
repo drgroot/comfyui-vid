@@ -17,6 +17,7 @@ SERVER_PORT = int(os.environ.get("COMFYUI_SYNC_SERVER_PORT", "8189"))
 MAX_JOBS = int(os.environ.get("COMFYUI_SYNC_MAX_JOBS", "2"))
 COMFYUI_DIR = Path(os.environ.get("COMFYUI_DIR", "/ComfyUI")).resolve()
 MODELS_DIR = COMFYUI_DIR / "models"
+WORKSPACE_S3_DIR = Path(os.environ.get("WORKSPACE_S3_DIR", "/workspace-s3")).resolve()
 
 RCLONE_FLAGS = [
     "--buffer-size=64M",
@@ -131,6 +132,10 @@ def _copy_one(file_name: str) -> dict:
     try:
         destination.relative_to(MODELS_DIR)
     except ValueError:
+        # The entrypoint links existing files from the mounted volume at the
+        # same relative path. Acknowledge them without writing outside models.
+        if destination == WORKSPACE_S3_DIR / relative_path and destination.is_file():
+            return {"file": file_name, "status": "skipped", "detail": "already exists"}
         return {"file": file_name, "status": "invalid", "detail": "path escapes models directory"}
 
     if destination.exists():
