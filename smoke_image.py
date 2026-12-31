@@ -1,99 +1,81 @@
-"""Start the built container on CPU and verify the advertised image, Krea 2 and MiniMax H3 nodes load.
-
-Run inside the image: docker run --rm -i --entrypoint python3 IMAGE - < smoke_image.py
-No weights or GPU are required; generation still needs model files and a GPU.
+"""Scenarios:
+- Normal: validate every preset against the installed ComfyUI without loading weights.
+- Normal: run API JSON through the worker and produce one PNG and an MP4 on CPU.
 """
 
-import ast
-import importlib.util
-import json
+import asyncio
 import os
-import subprocess
 import sys
+import tempfile
 from pathlib import Path
-import time
-from urllib.error import URLError
-from urllib.request import urlopen
 
-import torch
+from runpod.serverless.modules.rp_job import run_job
+from PIL import Image
 
-if torch.version.cuda != "12.8":
-    raise RuntimeError(f"Expected CUDA 12.8 PyTorch wheels, got {torch.version.cuda}")
+import worker
+from workflows import MODELS, PRESETS, preset
 
-# Check the actual runtime binaries and imports used by every bundled Python
-# script without executing build helpers or starting a second sync server.
-subprocess.run(['rclone', 'version'], check=True)
-subprocess.run(['ffmpeg', '-version'], check=True, stdout=subprocess.DEVNULL)
-utilities = Path('/opt/comfyui-tools')
-sys.path.insert(0, str(utilities))
-scripts = sorted(utilities.glob('*.py'))
-if not scripts:
-    raise RuntimeError('Bundled Python utilities are missing')
-for script in scripts:
-    tree = ast.parse(script.read_text(), filename=str(script))
-    imports = set()
-    for statement in ast.walk(tree):
-        if isinstance(statement, ast.Import):
-            imports.update(alias.name.split('.')[0] for alias in statement.names)
-        elif isinstance(statement, ast.ImportFrom) and statement.module and not statement.level:
-            imports.add(statement.module.split('.')[0])
-    for module in sorted(imports):
-        if importlib.util.find_spec(module) is None:
-            raise RuntimeError(f'{script.name}: missing Python module {module}')
 
-required = {
-    'CheckpointLoaderSimple', 'UNETLoader', 'CLIPLoader', 'VAELoader',
-    'VAEEncode', 'VAEDecode', 'KSampler', 'LoraLoader',
-    'EmptyFlux2LatentImage', 'ReferenceLatent', 'ReferenceMultiLatent',
-    'FluxKontextMultiReferenceLatentMethod', 'MOSSImageLayoutPrompt',
-    'Krea2RegionsFromIdeogram', 'Krea2ApplyRegional',
-    'ControlNetLoader', 'ControlNetApplyAdvanced', 'OpenposePreprocessor',
-    'DWPreprocessor', 'UnetLoaderGGUF', 'FaceDetailer', 'SAMLoader',
-    'UltralyticsDetectorProvider', 'GroundingDinoModelLoader (segment anything)',
-    'smZ CLIPTextEncode', 'ImageResize+', 'ImageResizeKJv2',
-    'MiniMaxH3ImageToVideo', 'EmptyMiniMaxH3LatentAV', 'MiniMaxH3SigmaShift',
-    'MiniMaxH3AddGuide', 'VAEDecodeAudio', 'CreateVideo', 'SaveVideo',
-}
-process = subprocess.Popen(
-    ['/entrypoint.sh'],
-    env={**os.environ, 'COMFYUI_FORCE_CPU': '1', 'COMFYUI_SYNC_SERVER_ENABLED': '0',
-         'COMFYUI_USE_SAGE_ATTENTION': '0', 'DOWNLOAD_MODELS': '', 'SECRET_RCLONE_CONFIG': ''},
-)
-try:
-    deadline = time.monotonic() + 240
-    while True:
-        if process.poll() is not None:
-            raise RuntimeError(f'ComfyUI exited with status {process.returncode}')
-        try:
-            with urlopen('http://127.0.0.1:8188/object_info', timeout=10) as response:
-                nodes = json.load(response)
-            break
-        except (URLError, TimeoutError):
-            if time.monotonic() >= deadline:
-                raise RuntimeError('ComfyUI did not become ready within 240 seconds')
-            time.sleep(2)
-    missing = required - nodes.keys()
-    if missing:
-        raise RuntimeError(f'Missing required image nodes: {sorted(missing)}')
-    clip_types = nodes['CLIPLoader']['input']['required']['type'][0]
-    for family in ('stable_diffusion', 'flux2', 'krea2', 'moss_image', 'minimax'):
-        if family not in clip_types:
-            raise RuntimeError(f'Missing text encoder type: {family}')
-    h3_inputs = nodes['MiniMaxH3ImageToVideo']['input']['optional']
-    for frame in ('first_frame', 'last_frame'):
-        if h3_inputs.get(frame, [None])[0] != 'IMAGE':
-            raise RuntimeError(f'MiniMax H3 is missing its {frame} image input')
-    custom_nodes = set(os.listdir('/ComfyUI/custom_nodes'))
-    excluded = {'ComfyUI-WanVideoWrapper', 'ComfyUI-Wan-SVI2Pro-FLF',
-                'ComfyUI-LTXVideo', 'ComfyUI-VideoHelperSuite'}
-    if excluded & custom_nodes:
-        raise RuntimeError(f'Unexpected video packages: {excluded & custom_nodes}')
-    print(f'Smoke check passed: {len(required)} nodes, five encoder families, '
-          f'{len(scripts)} Python scripts, rclone and FFmpeg.', flush=True)
-finally:
-    process.terminate()
+def validate_presets(root, comfy):
+    """Normal: supply placeholder model files and reference images, expect zero validation errors."""
+    locations = {"unet": "diffusion_models", "clip": "text_encoders", "vae": "vae",
+                 "audio_vae": "vae", "edit_lora": "loras"}
+    for files in MODELS.values():
+        for key, filename in files.items():
+            path = root / "models" / locations[key] / filename
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.touch()
+    sys.path.insert(0, comfy)
+    sys.argv = ["main.py", "--cpu", "--offline", "--disable-all-custom-nodes",
+                "--base-directory", str(root)]
+    import main
+    import execution
+
+    loop, _, _ = main.start_comfyui()
+    for name, (family, mode) in PRESETS.items():
+        count = 0 if mode.startswith("t") else 1 if family == "ltx2.5" else 2
+        graph, _ = preset({"workflow": name, "prompt": "a red kite"}, ["kite.png"] * count)
+        valid, error, outputs, errors = loop.run_until_complete(execution.validate_prompt(name, graph, None))
+        if not valid or errors or len(outputs) != 1:
+            raise RuntimeError(f"{name}: {error}, {errors}")
+        print(f"Validated {name}")
+
+
+def custom_workflow(root, comfy):
+    """Normal: a volume image through two save nodes must create a PNG and playable video."""
+    worker.VOLUME = root
+    worker.INPUTS = root / "staging"
+    server = worker.start_comfy(comfy, cpu=True)
+    initial = set(worker.INPUTS.iterdir())
     try:
-        process.wait(timeout=15)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+        graph = {
+            "1": {"class_type": "LoadImage", "inputs": {"image": "kite.png"}},
+            "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0], "filename_prefix": "test"}},
+            "3": {"class_type": "CreateVideo", "inputs": {"images": ["1", 0], "fps": 24}},
+            "4": {"class_type": "SaveVideo", "inputs": {
+                "video": ["3", 0], "filename_prefix": "test", "format": "mp4", "format.codec": "auto"}},
+        }
+        job = {"id": "smoke", "input": {"workflow": graph, "images": ["kite.png"]}}
+        result = asyncio.run(run_job(worker.handler, job))
+        assert "error" not in result, result
+        files = {Path(f["path"]).suffix: f for f in result["output"]["files"]}
+        assert files.keys() == {".png", ".mp4"} and all(f["bytes"] for f in files.values()), result
+        import av
+        with av.open(files[".mp4"]["path"]) as video:
+            assert next(video.decode(video=0)).width == 64
+        assert set(worker.INPUTS.iterdir()) == initial
+        print("Custom API workflow passed")
+    finally:
+        server.terminate()
+        server.wait(timeout=30)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    (root / "models").mkdir()
+    (root / "inputs").mkdir()
+    Image.new("RGB", (64, 64), "red").save(root / "inputs/kite.png")
+    (root / "input").symlink_to(root / "inputs")
+    comfy = os.getenv("COMFYUI_DIR", "/ComfyUI")
+    validate_presets(root, comfy)
+    custom_workflow(root, comfy)

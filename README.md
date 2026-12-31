@@ -1,199 +1,141 @@
-# ComfyUI Image Generation and MiniMax H3
+# ComfyUI on Runpod Serverless
 
-An image-focused RunPod container for FLUX.2 (including Klein), Krea 2, MOSS-Image,
-SDXL, image-to-image, reference-image editing, ControlNet/OpenPose, and native
-MiniMax H3 image-to-video and first/last-frame generation.
-The directory and Docker Hub tag remain `comfyui-vid` for existing deployments.
+One queue worker keeps a private ComfyUI process warm on localhost. Requests select a native preset, send a ComfyUI API graph, or load one from the network volume. Weights and LoRAs stay on the volume. The image installs no custom node packs, starts no download service and disables partner nodes.
 
-## Included nodes
+The build omits the browser template gallery and embedded help to reduce cold-start downloads. ComfyUI logs a missing `comfyui-workflow-templates` error at startup. This affects the gallery only. The worker builds the presets locally.
 
-- Current ComfyUI core: native FLUX.2, Krea 2, MOSS-Image and SDXL loaders,
-  LoRAs, VAE encoding, sampling, ControlNet application, and reference latents.
-- `ComfyUI-Krea2-Regional` for regional prompts and per-region LoRAs, including
-  the Ideogram JSON and Apply Regional nodes used by `promptbox` workflows.
-- `ComfyUI-GGUF` for quantized diffusion models and encoders.
-- `comfyui_controlnet_aux` for OpenPose, DWPose, depth, canny and other preprocessors.
-- `ComfyUI-KJNodes` and `ComfyUI_essentials` for image utilities.
-- `ComfyUI-Impact-Pack`, `ComfyUI-Impact-Subpack`, and `comfyui_segment_anything`
-  for masks, segmentation and FaceDetailer.
-- `ComfyUI_smZNodes` for `CLIP Text Encode++`.
+## Deploy
 
-WanVideoWrapper, Wan-SVI2Pro-FLF, LTXVideo and VideoHelperSuite are no longer
-installed. `basic.json` is a legacy video workflow and is not copied into the
-image. MiniMax H3 uses ComfyUI's native video nodes; no additional video-node
-repository is needed.
+1. Build and push the image to a registry accessible to Runpod. The default release is [ComfyUI v0.50.0](https://github.com/Comfy-Org/ComfyUI/releases/tag/v0.50.0). Override it with `--build-arg COMFYUI_VERSION=0.50.0` using a bare semantic version. The build fetches the release tag without a checksum.
+2. Create a [queue-based Serverless endpoint](https://docs.runpod.io/serverless/endpoints/overview) with the image, the default container command and a GPU compatible with the chosen weight formats. Attach the network volume at `/runpod-volume`. Keep one concurrent request per worker and scale by adding workers. No public ComfyUI port is required.
+3. Allow enough execution time for model loading and video generation. Set the endpoint execution timeout above `COMFY_TIMEOUT` (default 1800 seconds) with room for startup. A timed-out prompt is canceled and the worker requests replacement.
+4. Restrict endpoint access to trusted users. Custom graphs can invoke installed ComfyUI nodes with access to the mounted files. Use a dedicated volume and manage output retention yourself.
 
-## Image and reference workflows
-
-Use the native NVIDIA/PyTorch nodes on RunPod; the local Python client's
-`flux2klein_mlx` model is specific to Apple Silicon and is not provided here.
-
-For image-to-image, use `LoadImage` → `VAEEncode` as the sampler latent and choose
-an appropriate denoise strength. Use the model's matching text encoder and VAE.
-For reference-conditioned generation, encode the reference image and connect it
-through `ReferenceLatent` or `ReferenceMultiLatent` to the conditioning.
-For Krea 2, use a reference/edit-capable checkpoint and the reference method
-specified by that checkpoint's workflow (`FluxKontextMultiReferenceLatentMethod`
-is the core reference-method selector). Installing nodes alone does not give a
-text-to-image checkpoint reference-editing capabilities. ControlNet weights must
-also match the target model family; SDXL ControlNets are not interchangeable with
-FLUX or Krea weights. Model files are downloaded separately, not baked in.
-
-## MiniMax H3 nodes
-
-The pinned ComfyUI core includes `MiniMaxH3ImageToVideo`, with optional
-`first_frame` and `last_frame` IMAGE inputs. Connect only `first_frame` for I2V,
-or both inputs for first/last-frame generation. Supporting nodes include
-`EmptyMiniMaxH3LatentAV`, `MiniMaxH3SigmaShift`, `MiniMaxH3AddGuide`,
-`VAEDecodeAudio`, `CreateVideo` and `SaveVideo`. The `CLIPLoader` text encoder
-family is `minimax`. These nodes run the local model on the pod.
-
-Model weights are separate downloads: use the H3 **fl2va** diffusion model for
-I2V/first-last-frame, the MiniMax H3 Qwen3-VL text encoder, the H3 video VAE and,
-when generating audio, its audio VAE. Place them in `models/diffusion_models`,
-`models/text_encoders` and `models/vae`, respectively. Select weight formats
-compatible with the GPU and CUDA version. See the
-[official native H3 documentation](https://docs.comfy.org/tutorials/video/minimax/minimax-h3-native)
-for model variants and sampling settings. No workflow files are added here.
-
-## Runtime tools and Python scripts
-
-Rclone is installed in the builder and its executable is copied to `/usr/bin/rclone`
-in the final image. FFmpeg is installed in the runtime too. CI executes both
-binaries, checks imports for every bundled Python script, and validates the
-MiniMax first/last-frame inputs along with the image nodes.
-
-Every top-level Python script in this directory, plus the node lock and dependency
-files, is available under `/opt/comfyui-tools`. The sync server and tests use the
-Python standard library; `smoke_image.py` also needs PyTorch, and the build helper
-`install_nodes.py` needs `packaging`. Both are installed. The build helper resolves
-its configuration relative to its own location; it is for rebuilding node sources,
-not a step needed to start ComfyUI. For example, run the sync-server tests with:
-
-```bash
-python3 -m unittest discover -s /opt/comfyui-tools -p 'test_*.py'
+```sh
+docker build -t YOUR_REGISTRY/comfyui-vid:0.50.0 .
+docker push YOUR_REGISTRY/comfyui-vid:0.50.0
 ```
 
-## Smaller pulls
+## Volume layout
 
-The image-only baseline measured **5.62 GiB of compressed layers**, compared with
-**8.38 GiB** for the previously published image (about **33% less to download**).
-Actual pull time also depends on RunPod host caching, bandwidth and extraction.
-
-The runtime uses Ubuntu and PyTorch CUDA 12.8 wheels instead of layering those
-wheels over a second NVIDIA CUDA/cuDNN runtime. Build tools live only in a builder
-stage. All image-node dependencies are resolved together under `constraints.txt`
-to prevent replacement copies of PyTorch and Transformers across layers. The
-large PyTorch layer is kept separate from the node sources for cache reuse.
-Only runtime scripts and configuration are copied from the build context.
-
-`nodes.lock` pins ComfyUI and every custom-node repository. To update a package,
-replace its commit and rebuild; changing application scripts does not invalidate
-the dependency stages. Build with `--pull` when refreshing the Ubuntu base.
-CI starts ComfyUI on CPU and checks image, reference, segmentation, pose and H3 nodes
-before publishing. This checks node registration, not GPU generation quality.
-
-CUDA 12.8 / PyTorch 2.8 is retained for compatibility with the previous image.
-The pinned ComfyUI version disables its optimized comfy-kitchen CUDA backend on
-CUDA versions below 13 and uses available fallback implementations. GPU generation
-and quantized-model performance still need validation on the target RunPod GPU.
-
-## Image Behavior
-
-- The default command launches ComfyUI on `0.0.0.0:8188`
-- A sidecar sync server listens on `0.0.0.0:8189` by default
-- Models live under `/ComfyUI/models`
-- Outputs are written under `/ComfyUI/output`
-- `entrypoint.sh` starts the sync server in the background and then `exec`s ComfyUI
-
-## Build
-
-```bash
-docker buildx build --platform linux/amd64 -t comfyui-vid:test .
+```text
+/runpod-volume/
+  models/
+    diffusion_models/    # unet
+    text_encoders/       # clip
+    vae/                 # vae and audio_vae
+    loras/               # edit_lora and optional additional LoRAs
+    checkpoints/         # optional for custom graphs
+  inputs/                # source images
+  workflows/             # optional API-format JSON files
+  outputs/<prompt_id>/   # created per request
 ```
 
-## Run
+The [model manifest in workflows.py](workflows.py) lists the exact default filenames for each family. Provide only the files needed for the presets you use. The defaults follow the [ComfyUI workflow templates](https://github.com/Comfy-Org/workflow_templates/tree/main/templates), including quantized encoders. Check the target GPU's compatibility before deploying. Use `input.models` to override individual filenames relative to their model folders. Changing a filename does not change the architecture or sampling schedule.
 
-```bash
-docker run --rm \
-  --gpus all \
-  -p 8188:8188 \
-  -p 8189:8189 \
-  -v /path/to/workspace:/workspace \
-  comfyui-vid:test
+## Submit a job
+
+Set `RUNPOD_API_KEY` and `ENDPOINT_ID` in your client environment. Put both reference images in `/runpod-volume/inputs/`. Submit to [Runpod /run](https://docs.runpod.io/serverless/endpoints/send-requests) and use the returned Runpod job ID for status requests.
+
+```sh
+base="https://api.runpod.ai/v2/$ENDPOINT_ID"
+curl -fsS "$base/run" \
+  -H "Authorization: Bearer $RUNPOD_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "input": {
+      "workflow": "flux2-klein-9b-i2i",
+      "prompt": "Keep the bicycle from image one and place it on the street in image two.",
+      "images": ["bike.png", "street.jpg"],
+      "seed": 42
+    }
+  }'
+
+curl -fsS "$base/status/$JOB_ID" -H "Authorization: Bearer $RUNPOD_API_KEY"
 ```
 
-Then open `http://localhost:8188`.
+A completed job returns an `output` object like this. The ComfyUI prompt ID is separate from the Runpod job ID. Read the files from the shared volume. No media bytes or public URLs are returned.
 
-To fetch files from the `b2` rclone remote into ComfyUI's model directory, call:
-
-```bash
-curl -G 'http://localhost:8189/' \
-  --data-urlencode 'files=checkpoints/foo.safetensors' \
-  --data-urlencode 'files=vae/bar.safetensors'
+```json
+{
+  "prompt_id": "6caf0096-f0e2-40c0-a735-a41686fac411",
+  "seed": 42,
+  "files": [
+    {"node": "19", "path": "/runpod-volume/outputs/6caf0096-f0e2-40c0-a735-a41686fac411/image_00001_.png", "bytes": 1823450}
+  ]
+}
 ```
 
-The sync server:
+## Built-in workflows
 
-- Copies from `b2:<path>` into `/ComfyUI/models/<path>`
-- Skips files that already exist locally
-- Runs up to 2 copies in parallel by default, with 8 ranged download streams per copy
-- Accepts repeated `files` query parameters, form payloads, or JSON with `{"files": ["..."]}`
+| Workflow names | Input images for I2I or I2V | Output |
+| --- | --- | --- |
+| `krea2-t2i`, `krea2-i2i` | 1–3 style references with the Krea 2 style LoRA | One PNG |
+| `flux2-klein-9b-t2i`, `flux2-klein-9b-i2i` | 1–8 ordered references for the distilled model | One PNG |
+| `moss-t2i`, `moss-i2i` | 1–8 ordered references with the MOSS edit LoRA | One PNG |
+| `ltx2.5-t2v`, `ltx2.5-i2v` | One starting frame | MP4 with audio, 24 fps, 121 frames by default |
+| `minimaxh3-t2v`, `minimaxh3-i2v` | First frame and optional last frame | MP4 with audio, 24 fps, 124 frames by default |
 
-### Download status (no SSH required)
+All presets require a nonempty `prompt`. Text-only presets take no images. Image dimensions default to 1024 × 1024 and must be multiples of 16. Video defaults to 960 × 544 and requires multiples of 32. LTX-2.5 uses a single distilled pass and accepts frame counts of 8n+1. MiniMax H3 uses the fl2va model with optional keyframes and accepts 17n+5 frames. Higher resolutions, more references and longer clips require more memory. Omit `seed` for a random seed.
 
-Open `http://<server>:8189/status` in a browser, or run `curl http://localhost:8189/status`.
-This unauthenticated, read-only endpoint returns formatted JSON listing rclone PIDs,
-the currently open model files (including temporary `.partial` files), their logical
-size (`size`, `size_bytes`), and allocated disk space (`allocated`, `allocated_bytes`).
-Sizes use human-readable units such as `1.5 GiB`. `requested_file` identifies the
-target of copies launched by this image when it can be inferred, including before
-the output file is opened. An empty `processes` list means no visible rclone processes.
+Examples below show the contents of `input`. Additional model-only LoRAs apply in array order. Krea and MOSS I2I load their required edit LoRA automatically. Override it via `models.edit_lora`.
 
-Inspection uses Python's standard library and Linux `/proc`; no SSH, `ps`, `lsof`,
-extra Python packages, or rclone remote-control server is required. It includes both
-startup downloads and copies requested through the sync server in the same PID
-namespace. Only writable files under the models directory are listed; command lines
-and credentials are not returned. Inaccessible processes/files are reported where
-detectable, and a missing `/proc` returns HTTP 503.
-
-These are disk-size snapshots, not completion percentages: rclone may preallocate
-files. Refresh to take another snapshot. The sync server starts before the startup
-download queue so `/status` remains available while models are downloading.
-
-Useful environment variables:
-
-- `COMFYUI_SYNC_SERVER_ENABLED=0` disables the sidecar server
-- `COMFYUI_SYNC_SERVER_HOST` and `COMFYUI_SYNC_SERVER_PORT` change the bind address
-- `COMFYUI_SYNC_MAX_JOBS` changes the parallel copy limit (default: 2)
-- `COMFYUI_SYNC_RCLONE_REMOTE` changes the rclone remote name from the default `b2`
-
-### Startup model downloads
-
-Set `SECRET_RCLONE_CONFIG` to the contents of an rclone configuration and set `DOWNLOAD_MODELS` to a comma- or newline-separated list of model paths relative to `/ComfyUI/models`. `COMFYUI_SYNC_RCLONE_REMOTE` selects the rclone remote and defaults to `b2`.
-
-For example:
-
-```bash
-docker run --rm --gpus all \
-  -e SECRET_RCLONE_CONFIG="$(<rclone.conf)" \
-  -e COMFYUI_SYNC_RCLONE_REMOTE=b2 \
-  -e DOWNLOAD_MODELS=$'checkpoints/model.safetensors\nvae/model-vae.safetensors\nloras/style.safetensors' \
-  comfyui-vid:test
+```json
+{
+  "workflow": "krea2-t2i",
+  "prompt": "A blue enamel teapot on a sunlit windowsill",
+  "models": {"unet": "krea/krea2_turbo_fp8_scaled.safetensors"},
+  "loras": [{"name": "styles/print.safetensors", "strength": 0.7}]
+}
 ```
 
-At startup, each entry is copied from `${COMFYUI_SYNC_RCLONE_REMOTE:-b2}:<path>` to `/ComfyUI/models/<path>`—`b2:<path>` when the default remote is used. Downloads begin in the background, so ComfyUI starts immediately; wait for a model's transfer to finish before running a workflow that needs it.
-
-`COMFYUI_MODEL_DOWNLOAD_JOBS` limits simultaneous startup downloads (default: 2). Each large file uses 8 ranged download streams after 64 MiB, which is a good starting point for model checkpoints without starting every listed model at once. Increase either setting only after measuring the available bandwidth and object-store rate limits.
-
-## Validation
-
-```bash
-docker run --rm -i --entrypoint python3 comfyui-vid:test - < smoke_image.py
+```json
+{"workflow": "ltx2.5-t2v", "prompt": "A sailboat crosses a misty bay at dawn", "frames": 97}
 ```
 
-## Notes
+```json
+{"workflow": "minimaxh3-i2v", "prompt": "The camera rises slowly above the harbor", "images": ["harbor.png"], "frames": 124}
+```
 
-- This image requires an NVIDIA GPU at runtime.
-- If `sageattention` is installed, the entrypoint can enable `--use-sage-attention`.
-- The local build I verified for this repo targets `linux/amd64`.
+Each `images` entry can be a filename under `inputs/`, an alias such as `{"name":"start.png","path":"scene/first.png"}`, or `{"name":"start.png","image":"<base64 or data URI>"}`. Keep names unique. Prefer volume paths for large inputs. Staged images are removed after each job.
+
+## Custom workflows
+
+Use ComfyUI's **Export (API)** format with node IDs, `class_type` and `inputs`. Paste the graph into `input.workflow` or save it as `/runpod-volume/workflows/edit.json` and pass `"workflow": "edit.json"`. A graph wrapped in `{"prompt": {...}}` also works. Editor canvas JSON with `nodes` and `links` requires exporting in API format first.
+
+Set model filenames, prompts, seeds and LoRA nodes directly in custom graphs. Supply each literal `LoadImage` filename through `images`. Include a `SaveImage` or `SaveVideo` node with a relative literal `filename_prefix`. The worker prepends the job ID and returns all saved files reported by ComfyUI. Preview-only graphs produce a job error.
+
+This minimal example round-trips an image without any model weights.
+
+```json
+{
+  "input": {
+    "images": ["bike.png"],
+    "workflow": {
+      "1": {"class_type": "LoadImage", "inputs": {"image": "bike.png"}},
+      "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0], "filename_prefix": "copy"}}
+    }
+  }
+}
+```
+
+## Local Runpod tests
+
+The [Serverless tests workflow](.github/workflows/serverless-tests.yml) runs on pull requests, pushes to main and manual dispatch. It builds a CPU variant and needs no Runpod token, network volume, GPU or model weights. The tests create temporary files and launch the real worker using [Runpod's local testing modes](https://docs.runpod.io/serverless/development/local-testing).
+
+```sh
+docker build --build-arg TORCH_VARIANT=cpu -t comfyui-vid:cpu-test .
+docker run --rm -i --entrypoint python3 comfyui-vid:cpu-test - < test_worker.py
+docker run --rm -i --entrypoint python3 comfyui-vid:cpu-test - < test_endpoints.py
+```
+
+The CLI test passes a graph via `--test_input`. The HTTP tests launch `--rp_serve_api` on loopback, check the simulated `/run` acknowledgment and use `/runsync` to verify a saved image and an invalid request. Local `/run` only returns a simulated job ID. Hosted queue processing and GPU inference require separate deployment tests.
+
+## Image verification
+
+```sh
+docker run --rm -i --entrypoint python3 YOUR_REGISTRY/comfyui-vid:0.50.0 - < test_worker.py
+docker run --rm -i --entrypoint python3 YOUR_REGISTRY/comfyui-vid:0.50.0 - < smoke_image.py
+```
+
+The CPU smoke test uses placeholder model filenames to validate every preset with ComfyUI, then runs an actual custom graph through the handler and decodes the resulting video. Run a generation job with each chosen set of real weights on the target GPU to verify inference.

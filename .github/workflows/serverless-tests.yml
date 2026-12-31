@@ -1,0 +1,23 @@
+name: Runpod Serverless tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-endpoints:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the worker with CPU PyTorch
+        run: docker build --build-arg TORCH_VARIANT=cpu -t comfyui-vid:cpu-test .
+      - name: Run handler unit tests
+        run: docker run --rm -i --entrypoint python3 comfyui-vid:cpu-test - < test_worker.py
+      - name: Test Runpod CLI and local HTTP endpoints
+        run: docker run --rm -i --entrypoint python3 comfyui-vid:cpu-test - < test_endpoints.py
