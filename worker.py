@@ -5,6 +5,7 @@ import copy
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -57,7 +58,7 @@ def stage_images(items, folder):
     return paths
 
 
-def prepare(data, paths, job_id):
+def prepare(data, paths, job_id, output_id):
     workflow = data.get("workflow")
     seed = None
     if isinstance(workflow, str) and not workflow.endswith(".json"):
@@ -88,11 +89,13 @@ def prepare(data, paths, job_id):
         inputs = node["inputs"]
         if "filename_prefix" in inputs:
             prefix = relative_name(inputs["filename_prefix"])
-            inputs["filename_prefix"] = f"{job_id}/{prefix}"
+            if output_id != job_id:
+                prefix = f"{prefix}_{job_id}"
+            inputs["filename_prefix"] = f"{output_id}/{prefix}"
     return graph, seed
 
 
-def results(record, job_id):
+def results(record, output_id):
     status = record["status"]
     if not status.get("completed") or status.get("status_str") != "success":
         for event, details in status.get("messages", []):
@@ -110,7 +113,7 @@ def results(record, job_id):
                 root = VOLUME / "outputs"
                 name = Path(entry.get("subfolder", "")) / entry["filename"]
                 file = volume_file(root, str(name))
-                if not file.is_relative_to((root / job_id).resolve()):
+                if not file.is_relative_to(root.resolve() / output_id):
                     raise RuntimeError("Output outside job directory")
                 files.append({"node": node, "path": str(file), "bytes": file.stat().st_size})
     if not files:
@@ -118,7 +121,7 @@ def results(record, job_id):
     return files
 
 
-def execute(graph, job_id):
+def execute(graph, job_id, output_id):
     try:
         response = requests.post(f"{URL}/prompt", json={"prompt_id": job_id, "prompt": graph}, timeout=60)
         if response.status_code == 400:
@@ -135,7 +138,7 @@ def execute(graph, job_id):
             response.raise_for_status()
             record = response.json().get(job_id)
             if record is not None:
-                return results(record, job_id)
+                return results(record, output_id)
             time.sleep(1)
         raise TimeoutError(f"ComfyUI exceeded {TIMEOUT} seconds")
     except Exception:
@@ -152,12 +155,18 @@ def handler(job):
     data = job.get("input")
     if not isinstance(data, dict):
         return {"error": "Expected a JSON input object"}
+    data = data.copy()
     job_id = str(uuid.uuid4())
+    output_id = data.pop("output_id", job_id)
+    if not isinstance(output_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", output_id):
+        return {"error": "output_id must be 1-128 ASCII letters, digits, underscores or hyphens"}
+    if (VOLUME / "outputs" / output_id).is_symlink():
+        return {"error": "Output directory cannot be a symbolic link"}
     try:
         with tempfile.TemporaryDirectory(dir=INPUTS, prefix=job_id) as folder:
             paths = stage_images(data.get("images", []), Path(folder))
-            graph, seed = prepare(data, paths, job_id)
-            files = execute(graph, job_id)
+            graph, seed = prepare(data, paths, job_id, output_id)
+            files = execute(graph, job_id, output_id)
             result = {"prompt_id": job_id, "files": files}
             if seed is not None:
                 result["seed"] = seed
