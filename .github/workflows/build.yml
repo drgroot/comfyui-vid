@@ -47,7 +47,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Verify image nodes without a GPU
+      - name: Validate presets and render test media on CPU
         run: docker run --rm -i --entrypoint python3 yusufali/comfyui-vid:latest - < smoke_image.py
 
       - name: Push validated image to Docker Hub

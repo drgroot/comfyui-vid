@@ -1,1 +1,4 @@
 push
+__pycache__/
+*.pyc
+.venv/
