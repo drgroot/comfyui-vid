@@ -2,6 +2,7 @@
 - Normal: --test_input executes a graph and saves a PNG.
 - Normal: /run acknowledges the job with a simulated ID.
 - Normal: /runsync executes an API graph and returns its saved file.
+- Edge: two requests sharing an output_id save distinct files under that directory.
 - Edge: /runsync reports a missing reference image as a failed job.
 """
 
@@ -91,6 +92,17 @@ class LocalAPI(unittest.TestCase):
         self.assertEqual(file["bytes"], path.stat().st_size)
         with Image.open(path) as image:
             self.assertEqual(image.getpixel((0, 0)), (255, 0, 0))
+
+    def test_output_id(self):
+        """Edge: repeat the same output_id and expect separate prompts and files in one directory."""
+        job = {"input": {**JOB["input"], "output_id": "request_42-a"}}
+        outputs = [self.post("runsync", job)["output"] for _ in range(2)]
+        self.assertEqual(len({out["prompt_id"] for out in outputs}), 2)
+        paths = {Path(out["files"][0]["path"]) for out in outputs}
+        self.assertEqual(len(paths), 2)
+        for path in paths:
+            self.assertEqual(path.parent, self.root / "outputs/request_42-a")
+            self.assertTrue(path.is_file())
 
     def test_runsync_failure(self):
         """Edge: I2I without images should return FAILED and explain the missing input."""

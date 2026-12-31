@@ -36,10 +36,10 @@ This example includes the default weights for Flux 2 Klein 9B and LTX 2.5, plus 
 ├── workflows/
 │   └── custom.json
 └── outputs/
-    └── <prompt_id>/
+    └── <output_id>/
 ```
 
-Use `inputs/` for source images and `workflows/` for optional ComfyUI API-format JSON files. The worker creates `outputs/` automatically and saves generated files under the returned `prompt_id`.
+Use `inputs/` for source images and `workflows/` for optional ComfyUI API-format JSON files. The worker creates `outputs/` automatically and saves generated files under `outputs/<output_id>/`. Set `input.output_id` to choose that directory or omit it to use the returned `prompt_id`.
 
 ## Prepare the volume on a Pod
 

@@ -1,5 +1,8 @@
 """Scenarios:
 - Normal: multiple reference images, one latent, one save and ordered LoRAs.
+- Normal: a preset saves in the requested directory while retaining its private prompt ID.
+- Edge: unsafe output IDs and symbolic links fail before execution.
+- Edge: history entries from a different output directory are rejected.
 - Normal: mounted API JSON and inline base64 are bound by image name.
 - Edge: malformed jobs fail before submission and release staged inputs.
 - Edge: a stalled prompt is canceled by ID and its worker recycled.
@@ -51,10 +54,44 @@ class WorkerTests(unittest.TestCase):
                  "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0], "filename_prefix": "a"}}}
         (self.root / "workflows/example.json").write_text(json.dumps({"prompt": graph}))
         paths = worker.stage_images([{"name": "a.png", "image": "data:image/png;base64,YQ=="}], worker.INPUTS)
-        prepared, seed = worker.prepare({"workflow": "example.json"}, paths, "job")
+        prepared, seed = worker.prepare({"workflow": "example.json"}, paths, "job", "job")
         self.assertIsNone(seed)
         self.assertEqual((self.root / prepared["1"]["inputs"]["image"]).read_bytes(), b"a")
         self.assertEqual(prepared["2"]["inputs"]["filename_prefix"], "job/a")
+
+    @patch("worker.execute", return_value=[])
+    def test_preset_output_id(self, execute):
+        """Normal: a preset with output_id should use that directory and an independent prompt ID."""
+        data = {"workflow": "krea2-t2i", "prompt": "draw", "output_id": "request-42"}
+        result = worker.handler({"input": data})
+        graph, prompt_id, output_id = execute.call_args.args
+        self.assertEqual(output_id, "request-42")
+        self.assertEqual(prompt_id, result["prompt_id"])
+        self.assertNotEqual(prompt_id, output_id)
+        [save] = [node for node in graph.values() if node["class_type"] == "SaveImage"]
+        self.assertEqual(save["inputs"]["filename_prefix"], f"request-42/image_{prompt_id}")
+
+    @patch("worker.execute")
+    def test_invalid_output_id(self, execute):
+        """Edge: unsafe IDs and symlinks should return an error without submitting the prompt."""
+        (self.root / "outputs").mkdir()
+        (self.root / "outputs/link").symlink_to(self.root / "inputs")
+        for value in [None, 1, "", ".", "..", "/tmp", "a/b", "a\b", "x" * 129, "link"]:
+            with self.subTest(value=value):
+                data = {"workflow": "krea2-t2i", "prompt": "draw", "output_id": value}
+                self.assertIn("error", worker.handler({"input": data}))
+        execute.assert_not_called()
+
+    def test_wrong_directory(self):
+        """Edge: history reporting a sibling directory should raise instead of returning its file."""
+        other = self.root / "outputs/other"
+        other.mkdir(parents=True)
+        (other / "file.png").touch()
+        entry = {"type": "output", "subfolder": "other", "filename": "file.png"}
+        record = {"status": {"completed": True, "status_str": "success"},
+                  "outputs": {"1": {"images": [entry]}}}
+        with self.assertRaisesRegex(RuntimeError, "outside job directory"):
+            worker.results(record, "request")
 
     @patch("worker.logging.exception")
     @patch("worker.execute")

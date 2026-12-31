@@ -28,7 +28,7 @@ docker push YOUR_REGISTRY/comfyui-vid:0.50.0
     checkpoints/         # optional for custom graphs
   inputs/                # source images
   workflows/             # optional API-format JSON files
-  outputs/<prompt_id>/   # created per request
+  outputs/<output_id>/   # defaults to the prompt ID
 ```
 
 The [model manifest in workflows.py](workflows.py) lists the exact default filenames for each family. Provide only the files needed for the presets you use. The defaults follow the [ComfyUI workflow templates](https://github.com/Comfy-Org/workflow_templates/tree/main/templates), including quantized encoders. Check the target GPU's compatibility before deploying. Use `input.models` to override individual filenames relative to their model folders. Changing a filename does not change the architecture or sampling schedule.
@@ -53,6 +53,8 @@ curl -fsS "$base/run" \
 
 curl -fsS "$base/status/$JOB_ID" -H "Authorization: Bearer $RUNPOD_API_KEY"
 ```
+
+Set `input.output_id` on a preset or custom workflow to choose the directory before submission. For example, `"output_id": "request-42"` writes under `outputs/request-42/`. Use 1–128 ASCII letters, digits, hyphens or underscores. Each submission still gets a fresh ComfyUI prompt ID. With a custom output directory, filenames include that ID so retries save separate files. Use the returned `files` list to identify the files for a particular run. Omit `output_id` to keep the default directory and filenames.
 
 A completed job returns an `output` object like this. The ComfyUI prompt ID is separate from the Runpod job ID. Read the files from the shared volume. No media bytes or public URLs are returned.
 
@@ -103,7 +105,7 @@ Each `images` entry can be a filename under `inputs/`, an alias such as `{"name"
 
 Use ComfyUI's **Export (API)** format with node IDs, `class_type` and `inputs`. Paste the graph into `input.workflow` or save it as `/runpod-volume/workflows/edit.json` and pass `"workflow": "edit.json"`. A graph wrapped in `{"prompt": {...}}` also works. Editor canvas JSON with `nodes` and `links` requires exporting in API format first.
 
-Set model filenames, prompts, seeds and LoRA nodes directly in custom graphs. Supply each literal `LoadImage` filename through `images`. Include a `SaveImage` or `SaveVideo` node with a relative literal `filename_prefix`. The worker prepends the job ID and returns all saved files reported by ComfyUI. Preview-only graphs produce a job error.
+Set model filenames, prompts, seeds and LoRA nodes directly in custom graphs. Supply each literal `LoadImage` filename through `images`. Include a `SaveImage` or `SaveVideo` node with a relative literal `filename_prefix`. The worker prepends the output directory and returns all saved files reported by ComfyUI. Preview-only graphs produce a job error.
 
 This minimal example round-trips an image without any model weights.
 
