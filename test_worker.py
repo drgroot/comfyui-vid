@@ -3,6 +3,7 @@
 - Normal: a preset saves in the requested directory while retaining its private prompt ID.
 - Edge: unsafe output IDs and symbolic links fail before execution.
 - Edge: history entries from a different output directory are rejected.
+- Normal: inline audio and images resolve to distinct job-local files and are cleaned up.
 - Normal: mounted API JSON and inline base64 are bound by image name.
 - Edge: malformed jobs fail before submission and release staged inputs.
 - Edge: a stalled prompt is canceled by ID and its worker recycled.
@@ -53,11 +54,30 @@ class WorkerTests(unittest.TestCase):
         graph = {"1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}},
                  "2": {"class_type": "SaveImage", "inputs": {"images": ["1", 0], "filename_prefix": "a"}}}
         (self.root / "workflows/example.json").write_text(json.dumps({"prompt": graph}))
-        paths = worker.stage_images([{"name": "a.png", "image": "data:image/png;base64,YQ=="}], worker.INPUTS)
+        paths = worker.stage_inputs([{"name": "a.png", "image": "data:image/png;base64,YQ=="}], worker.INPUTS, [])
         prepared, seed = worker.prepare({"workflow": "example.json"}, paths, "job", "job")
         self.assertIsNone(seed)
         self.assertEqual((self.root / prepared["1"]["inputs"]["image"]).read_bytes(), b"a")
         self.assertEqual(prepared["2"]["inputs"]["filename_prefix"], "job/a")
+
+    def test_audio(self):
+        """Scenario: mixed references. Input: image and audio paths. Output: prepared graph. Expect both files staged during execution and removed afterward."""
+        for name in ("a.png", "b.wav"):
+            (self.root / "inputs" / name).write_bytes(name.encode())
+        graph = {"1": {"class_type": "LoadImage", "inputs": {"image": "a.png"}},
+                 "2": {"class_type": "LoadAudio", "inputs": {"audio": "b.wav"}}}
+
+        def execute(prepared, job_id, output_id):
+            for key, field, name in (("1", "image", "a.png"), ("2", "audio", "b.wav")):
+                path = worker.INPUTS / prepared[key]["inputs"][field]
+                self.assertEqual(path.read_bytes(), name.encode())
+            return []
+
+        with patch.object(worker, "execute", side_effect=execute) as run:
+            result = worker.handler({"input": {"workflow": graph, "images": ["a.png"], "audio": ["b.wav"]}})
+            self.assertIn("prompt_id", result)
+            run.assert_called_once()
+        self.assertEqual(list(worker.INPUTS.iterdir()), [])
 
     @patch("worker.execute", return_value=[])
     def test_preset_output_id(self, execute):
@@ -104,6 +124,9 @@ class WorkerTests(unittest.TestCase):
             {"workflow": "minimaxh3-t2v", "prompt": "go", "frames": 121},
             {"workflow": "moss-t2i", "prompt": "draw", "images": ["a.png"]},
             {"workflow": "../example.json"},
+            {"workflow": {"1": {"class_type": "LoadAudio", "inputs": {"audio": "missing.wav"}}}},
+            {"workflow": {}, "audio": ["../clip.wav"]},
+            {"workflow": "ltx2.5-t2v", "prompt": "test", "audio": ["clip.wav"]},
             {"workflow": {"nodes": [], "links": []}},
             {"workflow": "flux2-klein-9b-i2i", "images": ["../a.png"]},
         ]:

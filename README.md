@@ -107,6 +107,8 @@ Use ComfyUI's **Export (API)** format with node IDs, `class_type` and `inputs`. 
 
 Set model filenames, prompts, seeds and LoRA nodes directly in custom graphs. Supply each literal `LoadImage` filename through `images`. Include a `SaveImage` or `SaveVideo` node with a relative literal `filename_prefix`. The worker prepends the output directory and returns all saved files reported by ComfyUI. Preview-only graphs produce a job error.
 
+For inline graphs, list each literal `LoadAudio` filename in `input.audio`, for example `"audio": ["job/voice.wav"]`. Paths are relative to the volume’s `inputs/` directory. The worker stages audio alongside images and rewrites both loaders to job-local paths.
+
 This minimal example round-trips an image without any model weights.
 
 ```json
