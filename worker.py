@@ -32,18 +32,20 @@ def volume_file(root, name):
     return path
 
 
-def stage_images(items, folder):
+def stage_inputs(items, folder, audio):
     if not isinstance(items, list):
         raise ValueError("images must be an ordered array")
+    if not isinstance(audio, list) or not all(isinstance(path, str) for path in audio):
+        raise ValueError("audio must be an ordered array of volume filenames")
     paths = {}
-    for i, item in enumerate(items):
+    for i, item in enumerate(items + audio):
         if isinstance(item, str):
             item = {"name": item, "path": item}
         if not isinstance(item, dict) or set(item) not in ({"name", "image"}, {"name", "path"}):
             raise ValueError("Use a volume filename or {name, image} or {name, path}")
         name = relative_name(item["name"])
         if name in paths:
-            raise ValueError(f"Duplicate input image name: {name}")
+            raise ValueError(f"Duplicate input name: {name}")
         target = folder / f"{i}{Path(name).suffix}"
         if "path" in item:
             shutil.copyfile(volume_file(VOLUME / "inputs", item["path"]), target)
@@ -78,11 +80,12 @@ def prepare(data, paths, job_id, output_id):
                     or not isinstance(node.get("inputs"), dict)):
                 raise ValueError("Use ComfyUI Export (API) JSON with class_type and inputs")
             inputs = node["inputs"]
-            if node["class_type"] == "LoadImage" and isinstance(inputs.get("image"), str):
-                name = inputs["image"]
+            field = {"LoadImage": "image", "LoadAudio": "audio"}.get(node["class_type"])
+            if field and isinstance(inputs.get(field), str):
+                name = inputs[field]
                 if name not in paths:
-                    raise ValueError(f"Missing images entry for LoadImage: {name}")
-                inputs["image"] = paths[name]
+                    raise ValueError(f"Missing staged input for {node['class_type']}: {name}")
+                inputs[field] = paths[name]
 
     # Unique prefixes prevent reuse of cached save nodes and cross-job collisions.
     for node in graph.values():
@@ -164,7 +167,10 @@ def handler(job):
         return {"error": "Output directory cannot be a symbolic link"}
     try:
         with tempfile.TemporaryDirectory(dir=INPUTS, prefix=job_id) as folder:
-            paths = stage_images(data.get("images", []), Path(folder))
+            audio = data.pop("audio", [])
+            if audio and not isinstance(data.get("workflow"), dict):
+                raise ValueError("Audio references require an inline API graph")
+            paths = stage_inputs(data.get("images", []), Path(folder), audio)
             graph, seed = prepare(data, paths, job_id, output_id)
             files = execute(graph, job_id, output_id)
             result = {"prompt_id": job_id, "files": files}
