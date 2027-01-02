@@ -120,7 +120,7 @@ def results(record, output_id):
                     raise RuntimeError("Output outside job directory")
                 files.append({"node": node, "path": str(file), "bytes": file.stat().st_size})
     if not files:
-        raise RuntimeError("No saved output found. Include SaveImage or SaveVideo in the workflow.")
+        raise RuntimeError("No saved output found. Include SaveImage, SaveVideo or SaveAudioAdvanced in the workflow.")
     return files
 
 
@@ -193,7 +193,8 @@ def start_comfy(directory="/ComfyUI", cpu=False):
     INPUTS.mkdir(parents=True, exist_ok=True)
     (VOLUME / "outputs").mkdir(exist_ok=True)
     cmd = [sys.executable, "main.py", "--listen", "127.0.0.1", "--port", "8188",
-           "--disable-all-custom-nodes", "--offline", "--disable-auto-launch",
+           "--disable-all-custom-nodes", "--whitelist-custom-nodes", "ComfyUI-Drama3",
+           "--offline", "--disable-auto-launch",
            "--models-directory", str(VOLUME / "models"), "--input-directory", str(INPUTS),
            "--output-directory", str(VOLUME / "outputs")]
     if cpu:

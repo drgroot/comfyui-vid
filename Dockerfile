@@ -15,6 +15,11 @@ RUN tar xzf /tmp/comfy.tar.gz --strip-components=1 && rm /tmp/comfy.tar.gz && \
     sed -i -e "/^comfyui-workflow-templates==/d" -e "/^comfyui-embedded-docs==/d" requirements.txt && \
     pip install -r requirements.txt runpod==1.12.0 && pip check
 
+ARG DRAMA3_REV=cb44d7cbbe80f51611153579df58da69ee9dc01f
+ADD https://codeload.github.com/PedroMarinhoDev/ComfyUI-Drama3/tar.gz/${DRAMA3_REV} /tmp/drama3.tar.gz
+RUN mkdir custom_nodes/ComfyUI-Drama3 && \
+    tar xzf /tmp/drama3.tar.gz --strip-components=1 -C custom_nodes/ComfyUI-Drama3 && rm /tmp/drama3.tar.gz
+
 WORKDIR /worker
 COPY worker.py workflows.py ./
 CMD ["python", "-u", "worker.py"]

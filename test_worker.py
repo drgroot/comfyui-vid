@@ -1,4 +1,6 @@
 """Scenarios:
+- Normal: an inline speech graph saves an MP3 under its request ID and reports the file.
+- Normal: worker startup enables only the bundled Drama 3 custom node pack.
 - Normal: multiple reference images, one latent, one save and ordered LoRAs.
 - Normal: a preset saves in the requested directory while retaining its private prompt ID.
 - Edge: unsafe output IDs and symbolic links fail before execution.
@@ -31,6 +33,30 @@ class WorkerTests(unittest.TestCase):
             swap = patch.object(worker, name, path)
             swap.start()
             self.addCleanup(swap.stop)
+
+    def test_speech_output(self):
+        """Scenario: speech output. Input: an inline save and MP3 history. Output: file metadata. Expect a job-specific prefix, path and byte count."""
+        graph = {"5": {"class_type": "SaveAudioAdvanced", "inputs": {"filename_prefix": "speech"}}}
+        prepared, _ = worker.prepare({"workflow": graph}, {}, "job", "request")
+        self.assertEqual(prepared["5"]["inputs"]["filename_prefix"], "request/speech_job")
+        path = self.root / "outputs/request/speech_job_00001.mp3"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"audio")
+        entry = {"type": "output", "subfolder": "request", "filename": path.name}
+        record = {"status": {"completed": True, "status_str": "success"}, "outputs": {"5": {"audio": [entry]}}}
+        self.assertEqual(worker.results(record, "request"), [{"node": "5", "path": str(path), "bytes": 5}])
+
+    def test_custom_nodes(self):
+        """Scenario: startup. Input: mounted models. Output: process arguments. Expect custom nodes disabled except Drama 3."""
+        (self.root / "models").mkdir()
+        with patch.object(worker.subprocess, "Popen") as start, patch.object(worker.requests, "get"):
+            start.return_value.poll.return_value = None
+            worker.start_comfy()
+        args = start.call_args.args[0]
+        self.assertIn("--disable-all-custom-nodes", args)
+        index = args.index("--whitelist-custom-nodes")
+        self.assertEqual(args[index + 1], "ComfyUI-Drama3")
+        self.assertTrue(args[index + 2].startswith("--"))
 
     def test_references(self):
         """Normal: two FLUX references and two LoRAs should feed one batch and one save."""
