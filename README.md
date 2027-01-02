@@ -1,6 +1,6 @@
 # ComfyUI on Runpod Serverless
 
-One queue worker keeps a private ComfyUI process warm on localhost. Requests select a native preset, send a ComfyUI API graph, or load one from the network volume. Weights and LoRAs stay on the volume. The image installs no custom node packs, starts no download service and disables partner nodes.
+One queue worker keeps a private ComfyUI process warm on localhost. Requests select a native preset, send a ComfyUI API graph, or load one from the network volume. Weights and LoRAs stay on the volume. The image allows only the pinned [Drama 3](https://github.com/PedroMarinhoDev/ComfyUI-Drama3) custom node pack, starts no download service and disables partner nodes.
 
 The build omits the browser template gallery and embedded help to reduce cold-start downloads. ComfyUI logs a missing `comfyui-workflow-templates` error at startup. This affects the gallery only. The worker builds the presets locally.
 
@@ -101,11 +101,15 @@ Examples below show the contents of `input`. Additional model-only LoRAs apply i
 
 Each `images` entry can be a filename under `inputs/`, an alias such as `{"name":"start.png","path":"scene/first.png"}`, or `{"name":"start.png","image":"<base64 or data URI>"}`. Keep names unique. Prefer volume paths for large inputs. Staged images are removed after each job.
 
+## Drama 3 text to audio
+
+Send an inline API graph with `Drama3Loader` feeding `Drama3Generate` and `Drama3CodecLoader` supplying the codec to `Drama3Decode`. Connect the generated codes to the decoder and save its audio with `SaveAudioAdvanced` using `"format": "mp3"` and `"format.quality": "320k"`. Mount the converted Drama 3 model under `models/diffusion_models/` and its codec under `models/vae/`. Text-only generation needs no reference clip or ASR weights. Review the [Fish Audio license](https://huggingface.co/fishaudio/drama-3/blob/main/LICENSE) before deployment.
+
 ## Custom workflows
 
 Use ComfyUI's **Export (API)** format with node IDs, `class_type` and `inputs`. Paste the graph into `input.workflow` or save it as `/runpod-volume/workflows/edit.json` and pass `"workflow": "edit.json"`. A graph wrapped in `{"prompt": {...}}` also works. Editor canvas JSON with `nodes` and `links` requires exporting in API format first.
 
-Set model filenames, prompts, seeds and LoRA nodes directly in custom graphs. Supply each literal `LoadImage` filename through `images`. Include a `SaveImage` or `SaveVideo` node with a relative literal `filename_prefix`. The worker prepends the output directory and returns all saved files reported by ComfyUI. Preview-only graphs produce a job error.
+Set model filenames, prompts, seeds and LoRA nodes directly in custom graphs. Supply each literal `LoadImage` filename through `images`. Include a `SaveImage`, `SaveVideo` or `SaveAudioAdvanced` node with a relative literal `filename_prefix`. The worker prepends the output directory and returns all saved files reported by ComfyUI. Preview-only graphs produce a job error.
 
 For inline graphs, list each literal `LoadAudio` filename in `input.audio`, for example `"audio": ["job/voice.wav"]`. Paths are relative to the volume’s `inputs/` directory. The worker stages audio alongside images and rewrites both loaders to job-local paths.
 
